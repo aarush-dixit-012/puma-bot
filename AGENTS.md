@@ -18,3 +18,19 @@ The app is not at the default path, so pass `src/app.ts` to every command: `npx 
 ## Docs
 
 Fetch https://hono.dev/llms.txt to find the page, then fetch it with the `Accept: text/markdown` header, for example `curl -H "Accept: text/markdown" https://hono.dev/docs/guides/best-practices`.
+
+## Telegram Bot API Docs
+
+Official Telegram Bot API documentation: https://core.telegram.org/bots/api
+
+Verified via Firecrawl search (`site:core.telegram.org Telegram Bot API documentation`, 2026-12-13): top result “Telegram Bot API” at that URL — “The Bot API is an HTTP-based interface created for developers keen on building bots for Telegram.”
+
+When implementing or debugging Telegram bot features (methods, objects, `getUpdates`/`setWebhook`, `sendMessage`, etc.), fetch the docs from https://core.telegram.org/bots/api first — method/type anchors follow the name, e.g. `#sendmessage`, `#getupdates`, `#setwebhook` — instead of guessing the API shape.
+
+Related official pages:
+
+- Tutorial (BotFather to ‘Hello World’): https://core.telegram.org/bots/tutorial
+- Bot features: https://core.telegram.org/bots/features
+- Library/framework samples: https://core.telegram.org/bots/samples
+
+Note: Firecrawl `scrape` currently reports `core.telegram.org` as unsupported; use Firecrawl `search` (or a direct web fetch) for that site.
