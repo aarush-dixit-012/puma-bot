@@ -12,12 +12,16 @@
   "dependencies": {
     "@hono/node-server": "^2.1.4",
     "@neon/ai-sdk-provider": "^1.9.1",
+    "@trigger.dev/sdk": "4.9.7",
     "ai": "^7.1.5",
-    "hono": "^5.0.0"
+    "hono": "^5.0.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@hono/cli": "^1.0.0",
+    "@trigger.dev/build": "4.9.7",
     "@types/node": "^26.1.1",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.0",
     "typescript": "^7.0.2"
   }
