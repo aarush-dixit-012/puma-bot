@@ -1,6 +1,9 @@
 {
   "name": "puma",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
@@ -8,6 +11,8 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.4",
+    "@neon/ai-sdk-provider": "^1.9.1",
+    "ai": "^7.1.5",
     "hono": "^5.0.0"
   },
   "devDependencies": {
