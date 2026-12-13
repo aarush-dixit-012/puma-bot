@@ -1,6 +1,8 @@
 import { logger, wait, webhook, webhooks } from "@trigger.dev/sdk";
 import { generateText as generateAiText } from "ai";
 import { neon } from "@neon/ai-sdk-provider";
+import { extractText } from "unpdf";
+import { extractRawText } from "mammoth";
 import { ensureSchema, getPool, registerMessage } from "./register-message.js";
 
 // Telegram Bot API webhook endpoint.
@@ -23,11 +25,20 @@ export const telegram = webhooks.endpoint.define({
   ),
 });
 
+interface TelegramDocument {
+  file_id: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
 interface TelegramUpdate {
   update_id: number;
   message?: {
     message_id: number;
     text?: string;
+    caption?: string;
+    document?: TelegramDocument;
     chat: { id: number };
     from?: { id?: number };
   };
@@ -65,6 +76,112 @@ async function sendTelegramMessage(chatId: number, text: string) {
   }
 }
 
+// --- Document input (images/videos excluded) ---
+// Supported: text files (txt/md/csv/json/log + any text/*), PDF, DOCX.
+// Downloads go through the Bot API getFile (20 MB cloud limit).
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_EXTRACTED_CHARS = 30_000;
+
+class DocumentInputError extends Error {
+  readonly userMessage: string;
+  constructor(userMessage: string) {
+    super(userMessage);
+    this.userMessage = userMessage;
+  }
+}
+
+const READ_FAILED = "I couldn't read that document. Please try a different file.";
+
+async function downloadTelegramFile(fileId: string): Promise<Buffer> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) {
+    throw new DocumentInputError(READ_FAILED);
+  }
+  const baseUrl =
+    process.env.TELEGRAM_API_BASE_URL || "https://api.telegram.org";
+  const metaRes = await fetch(
+    `${baseUrl}/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+  );
+  if (!metaRes.ok) {
+    throw new DocumentInputError(READ_FAILED);
+  }
+  const meta = (await metaRes.json().catch(() => null)) as {
+    result?: { file_path?: string };
+  } | null;
+  const filePath = meta?.result?.file_path;
+  if (!filePath) {
+    throw new DocumentInputError(READ_FAILED);
+  }
+  const fileRes = await fetch(`${baseUrl}/file/bot${token}/${filePath}`);
+  if (!fileRes.ok) {
+    throw new DocumentInputError(READ_FAILED);
+  }
+  return Buffer.from(await fileRes.arrayBuffer());
+}
+
+async function extractDocumentText(doc: TelegramDocument): Promise<string> {
+  const mime = (doc.mime_type ?? "").toLowerCase();
+  const ext = (doc.file_name ?? "").toLowerCase().split(".").pop() ?? "";
+
+  // Images and videos are excluded from document input.
+  if (mime.startsWith("image/") || mime.startsWith("video/")) {
+    throw new DocumentInputError(
+      "I don't support image or video files. Please send a PDF, DOCX, or text file instead.",
+    );
+  }
+  if (doc.file_size != null && doc.file_size > MAX_FILE_BYTES) {
+    throw new DocumentInputError(
+      "That file is too large to read here (max 20 MB). Please send a smaller file.",
+    );
+  }
+
+  const isPdf = mime === "application/pdf" || ext === "pdf";
+  const isDocx =
+    mime ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    ext === "docx";
+  const isText =
+    mime.startsWith("text/") ||
+    mime === "application/json" ||
+    ["txt", "md", "csv", "json", "log"].includes(ext);
+  if (!isPdf && !isDocx && !isText) {
+    throw new DocumentInputError(
+      "I can't read that file type yet. Please send a PDF, DOCX, or text file (up to 20 MB).",
+    );
+  }
+
+  const buffer = await downloadTelegramFile(doc.file_id);
+  if (buffer.byteLength > MAX_FILE_BYTES) {
+    throw new DocumentInputError(
+      "That file is too large to read here (max 20 MB). Please send a smaller file.",
+    );
+  }
+
+  let extracted: string;
+  try {
+    if (isPdf) {
+      const { text } = await extractText(new Uint8Array(buffer), {
+        mergePages: true,
+      });
+      extracted = Array.isArray(text) ? text.join("\n") : text;
+    } else if (isDocx) {
+      extracted = (await extractRawText({ buffer })).value;
+    } else {
+      extracted = buffer.toString("utf8");
+    }
+  } catch {
+    throw new DocumentInputError(READ_FAILED);
+  }
+
+  extracted = extracted.trim();
+  if (!extracted) {
+    throw new DocumentInputError(READ_FAILED);
+  }
+  return extracted.length > MAX_EXTRACTED_CHARS
+    ? `${extracted.slice(0, MAX_EXTRACTED_CHARS)}\n[document text truncated]`
+    : extracted;
+}
+
 // Flow per message:
 // 1. Register the incoming user message in Neon immediately (idempotent),
 //    so sibling messages fired right after it are visible to this run.
@@ -91,17 +208,57 @@ export const generateText = webhook({
     const telegramMessageId = message?.message_id;
     const runId = ctx.run.id;
 
-    if (!chatId || !text || telegramMessageId == null) {
-      logger.log("Ignoring Telegram update without text message", { event });
+    const doc = message?.document;
+    if (!chatId || (!text && !doc) || telegramMessageId == null) {
+      logger.log("Ignoring Telegram update without text or document", { event });
       return;
     }
 
-    if (text.startsWith("/start")) {
+    if (text?.startsWith("/start")) {
       await sendTelegramMessage(
         chatId,
         "Hello! Send me a message and I will reply.",
       );
       return;
+    }
+
+    // Document input: download + extract text now, so the registered user
+    // message (and the debounced batch) carries the document's contents.
+    // Unsupported/excluded/oversized files get an immediate explanation
+    // and never reach the AI or the DB.
+    let userText = text ?? "";
+    if (doc) {
+      try {
+        const extracted = await extractDocumentText(doc);
+        const label = doc.file_name ? `Document "${doc.file_name}"` : "Document";
+        const meta = [
+          doc.mime_type,
+          doc.file_size != null
+            ? `${Math.round(doc.file_size / 1024)} KB`
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(", ");
+        userText = [
+          message?.caption,
+          `${label}${meta ? ` (${meta})` : ""}:`,
+          extracted,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      } catch (err) {
+        const userMessage =
+          err instanceof DocumentInputError
+            ? err.userMessage
+            : READ_FAILED;
+        logger.log("Document input rejected", {
+          chatId,
+          telegramMessageId,
+          error: String(err),
+        });
+        await sendTelegramMessage(chatId, userMessage);
+        return;
+      }
     }
 
     await ensureSchema();
@@ -112,7 +269,7 @@ export const generateText = webhook({
       `INSERT INTO telegram_messages (chat_id, telegram_message_id, role, content)
        VALUES ($1, $2, 'user', $3)
        ON CONFLICT (chat_id, telegram_message_id, role) DO NOTHING`,
-      [chatId, telegramMessageId, text],
+      [chatId, telegramMessageId, userText],
     );
 
     // Already answered (e.g. a retry after successful registration)?

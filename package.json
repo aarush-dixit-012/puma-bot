@@ -15,7 +15,9 @@
     "@trigger.dev/sdk": "4.9.7",
     "ai": "^7.1.5",
     "hono": "^5.0.0",
-    "pg": "^8.23.1"
+    "mammoth": "^1.13.1",
+    "pg": "^8.23.1",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@hono/cli": "^1.0.0",

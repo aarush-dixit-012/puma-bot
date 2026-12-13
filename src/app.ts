@@ -12,6 +12,15 @@ interface TelegramUpdate {
     message_id?: number
     chat?: { id?: number }
     text?: string
+    caption?: string
+    // File metadata only; the Trigger task downloads the actual file.
+    // Photos/videos are not forwarded (unsupported input).
+    document?: {
+      file_id: string
+      file_name?: string
+      mime_type?: string
+      file_size?: number
+    }
   }
 }
 
@@ -33,8 +42,8 @@ app.post('/telegram/webhook', async (c) => {
   }
 
   const message = update.message
-  if (!message?.chat?.id || !message?.text) {
-    // Edits, reactions, service messages, etc.: nothing to reply to.
+  if (!message?.chat?.id || (!message?.text && !message?.document)) {
+    // Edits, reactions, photos/videos, service messages, etc.: nothing to reply to.
     return c.json({ ok: true })
   }
 
