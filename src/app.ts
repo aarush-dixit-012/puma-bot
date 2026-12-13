@@ -8,8 +8,9 @@ app.get('/', (c) => {
   return c.text('Hello Hono!')
 })
 
-// Cheapest priced model on the Neon AI Gateway catalog (models.dev `neon` provider,
-// 2026-12-13: $0.07 input / $0.30 output per 1M tokens). Override with NEON_AI_MODEL.
+// Cheapest tool-capable model on the Neon AI Gateway catalog (models.dev `neon` provider:
+// $0.07 input / $0.30 output per 1M tokens, tool_call=true; verified empirically with
+// multi-step AI SDK tool calling). Override with NEON_AI_MODEL.
 const AI_MODEL = process.env.NEON_AI_MODEL || 'gpt-oss-20b'
 
 const FALLBACK_REPLY = 'Sorry, I could not generate a reply right now. Please try again.'
